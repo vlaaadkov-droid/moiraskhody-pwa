@@ -1,0 +1,8 @@
+node_modules
+.next
+.netlify
+.git
+data
+.env
+.env.local
+*.log

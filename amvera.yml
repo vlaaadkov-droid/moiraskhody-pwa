@@ -1,0 +1,9 @@
+meta:
+  environment: docker
+  toolchain:
+    name: docker
+    version: latest
+
+run:
+  persistenceMount: /app/data
+  containerPort: 3000

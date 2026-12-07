@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: moiraskhody
+      POSTGRES_USER: moiraskhody
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-moiraskhody_secret_pass}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U moiraskhody -d moiraskhody"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://moiraskhody:${POSTGRES_PASSWORD:-moiraskhody_secret_pass}@postgres:5432/moiraskhody
+      DATABASE_SSL: "false"
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-32-char-session-secret}
+      INGEST_API_TOKEN: ${INGEST_API_TOKEN:-change-me-secret-webhook-token}
+
+volumes:
+  pgdata:
