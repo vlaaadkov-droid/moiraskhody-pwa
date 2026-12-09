@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, FileText, UploadCloud } from 'lucide-react';
+import { CheckCircle2, FileSpreadsheet, UploadCloud } from 'lucide-react';
 import type { Account, BankCode, Category, ParsedStatementRow } from '@/types/finance';
 import { AppShell } from '@/components/layout/AppShell';
 import { formatRub, formatShortDate } from '@/lib/format';
+import { clientStore } from '@/lib/client/store';
 
 interface PreviewResponse {
   fileName: string;
@@ -27,12 +28,9 @@ export default function ImportPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/transactions')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { accounts?: Account[]; categories?: Category[] } | null) => {
-        if (d?.accounts) setAccounts(d.accounts);
-        if (d?.categories) setCategories(d.categories);
-      });
+    const snap = clientStore.getSnapshot();
+    setAccounts(snap.accounts.filter((a) => !a.is_archived));
+    setCategories(snap.categories);
   }, []);
 
   const handleFile = async (file: File) => {
@@ -40,21 +38,19 @@ export default function ImportPage() {
     setResultMsg(null);
     setUploading(true);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      if (bankOverride !== 'auto') fd.append('bankCode', bankOverride);
-
-      const res = await fetch('/api/import/preview', { method: 'POST', body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Не удалось разобрать файл');
-
-      const p = data as PreviewResponse;
+      const override =
+        bankOverride !== 'auto' ? (bankOverride as BankCode) : undefined;
+      const parsed = await clientStore.previewStatementFile(file, override);
+      const p: PreviewResponse = {
+        fileName: file.name,
+        ...parsed,
+      };
       setPreview(p);
       setSelectedIndices(
         new Set(p.rows.filter((r) => !r.isDuplicate).map((r) => r.rowIndex))
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка загрузки');
+      setError(err instanceof Error ? err.message : 'Ошибка разбора файла');
     } finally {
       setUploading(false);
     }
@@ -73,19 +69,13 @@ export default function ImportPage() {
     });
   };
 
-  const handleCommit = async () => {
+  const handleCommit = () => {
     if (!preview) return;
     setCommitting(true);
     setError(null);
     try {
       const chosenRows = preview.rows.filter((r) => selectedIndices.has(r.rowIndex));
-      const res = await fetch('/api/import/commit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName: preview.fileName, rows: chosenRows }),
-      });
-      const data = (await res.json()) as { imported: number; skippedDuplicates: number; error?: string };
-      if (!res.ok) throw new Error(data.error || 'Ошибка импорта');
+      const data = clientStore.commitStatementRows(preview.fileName, chosenRows);
       setResultMsg(
         `Импортировано операций: ${data.imported}. Пропущено дубликатов: ${data.skippedDuplicates}.`
       );
@@ -103,19 +93,15 @@ export default function ImportPage() {
         <header>
           <h1 className="text-2xl font-bold text-white">Импорт выписок</h1>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Поддержка CSV (UTF-8 / Windows-1251), XLSX и PDF из Сбербанка, Альфа-Банка, Халвы и Яндекса с отсечкой дубликатов
+            Разбор CSV (UTF-8 / Windows-1251) и XLSX прямо на вашем устройстве с отсечкой дубликатов и авто-определением переводов
           </p>
         </header>
 
-        {/* Upload Dropzone */}
         <section className="bento-card p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-zinc-300">
               <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-              <span>CSV / XLSX</span>
-              <span className="text-zinc-600">·</span>
-              <FileText className="w-4 h-4 text-violet-400" />
-              <span>PDF выписки</span>
+              <span>CSV / XLSX (Сбер, Альфа, Халва, Яндекс)</span>
             </div>
 
             <select
@@ -134,14 +120,14 @@ export default function ImportPage() {
           <label className="flex flex-col items-center justify-center gap-2.5 p-8 rounded-2xl border-2 border-dashed border-white/15 bg-black/25 hover:border-[var(--accent-primary)]/60 cursor-pointer transition text-center">
             <UploadCloud className="w-9 h-9" style={{ color: 'var(--accent-primary)' }} />
             <div className="text-sm font-medium text-white">
-              {uploading ? 'Разбираем выписку...' : 'Выберите файл выписки (.csv, .xlsx, .pdf)'}
+              {uploading ? 'Разбираем выписку...' : 'Выберите файл выписки (.csv, .xlsx)'}
             </div>
             <div className="text-xs text-zinc-500">
-              Перед записью в базу откроется экран предпросмотра с найденными дубликатами и переводами
+              Данные не отправляются на сторонние серверы — парсер работает локально в браузере
             </div>
             <input
               type="file"
-              accept=".csv,.xlsx,.xls,.pdf"
+              accept=".csv,.xlsx,.xls"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -164,7 +150,6 @@ export default function ImportPage() {
           )}
         </section>
 
-        {/* Interactive Import Preview */}
         {preview && (
           <section className="bento-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">

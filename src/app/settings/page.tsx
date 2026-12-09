@@ -7,15 +7,18 @@ import {
   Download,
   Fingerprint,
   KeyRound,
+  MessageSquareText,
   Palette,
+  RotateCcw,
   Send,
   Shield,
-  Webhook,
+  Upload,
 } from 'lucide-react';
 import type { Account, Category, IngestLog } from '@/types/finance';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAppTheme } from '@/components/theme/ThemeProvider';
 import { THEME_OPTIONS } from '@/lib/format';
+import { clientStore } from '@/lib/client/store';
 
 export default function SettingsPage() {
   const { accent, setAccent, refreshAuth } = useAppTheme();
@@ -28,33 +31,21 @@ export default function SettingsPage() {
 
   const [newPin, setNewPin] = useState('');
   const [pinMessage, setPinMessage] = useState<string | null>(null);
-  const [webhookSample, setWebhookSample] = useState(
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [smsSample, setSmsSample] = useState(
     'MIR-4276 19:40 Покупка 1 450.00р ПЯТЕРОЧКА Баланс: 92 800.50р'
   );
-  const [webhookResult, setWebhookResult] = useState<string | null>(null);
+  const [smsResult, setSmsResult] = useState<string | null>(null);
 
-  const loadSettings = async () => {
-    const [txRes, setRes] = await Promise.all([
-      fetch('/api/transactions'),
-      fetch('/api/settings', { cache: 'no-store' }),
-    ]);
-    if (txRes.ok) {
-      const txJson = (await txRes.json()) as { accounts: Account[]; categories: Category[] };
-      setAccounts(txJson.accounts);
-      setCategories(txJson.categories);
-    }
-    if (setRes.ok) {
-      const sJson = (await setRes.json()) as {
-        hasPin: boolean;
-        webauthnCount: number;
-        ingestLogs: IngestLog[];
-        archivedAccounts?: Account[];
-      };
-      setHasPin(sJson.hasPin);
-      setWebauthnCount(sJson.webauthnCount);
-      setIngestLogs(sJson.ingestLogs);
-      setArchivedAccounts(sJson.archivedAccounts ?? []);
-    }
+  const loadSettings = () => {
+    const snap = clientStore.getSnapshot();
+    const auth = clientStore.getAuthStatus();
+    setAccounts(snap.accounts.filter((a) => !a.is_archived));
+    setArchivedAccounts(snap.accounts.filter((a) => Boolean(a.is_archived)));
+    setCategories(snap.categories);
+    setHasPin(auth.hasPin);
+    setWebauthnCount(snap.app_security.webauthn_credentials.length);
+    setIngestLogs(snap.ingest_logs.slice(0, 10));
   };
 
   useEffect(() => {
@@ -64,28 +55,19 @@ export default function SettingsPage() {
   const handleSavePin = async (e: React.FormEvent) => {
     e.preventDefault();
     setPinMessage(null);
-    const res = await fetch('/api/auth/setup-pin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: newPin }),
-    });
-    const d = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok) {
-      setPinMessage(d.error || 'Ошибка настройки PIN');
+    if (!/^\d{4,6}$/.test(newPin.trim())) {
+      setPinMessage('PIN должен состоять из 4–6 цифр');
       return;
     }
+    clientStore.setupPin(newPin.trim());
     setNewPin('');
-    setPinMessage('PIN-код успешно установлен и защищает вход.');
+    setPinMessage('PIN-код установлен и защищает вход на этом устройстве.');
     await refreshAuth();
     loadSettings();
   };
 
   const handleDisablePin = async () => {
-    await fetch('/api/auth/setup-pin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ disable: true }),
-    });
+    clientStore.disablePin();
     setPinMessage('Блокировка PIN-кодом отключена.');
     await refreshAuth();
     loadSettings();
@@ -94,17 +76,11 @@ export default function SettingsPage() {
   const handleRegisterBiometrics = async () => {
     setPinMessage(null);
     if (!window.PublicKeyCredential) {
-      setPinMessage('WebAuthn не поддерживается в этом браузере или на HTTP без localhost.');
+      setPinMessage('WebAuthn поддерживается только на HTTPS или localhost.');
       return;
     }
     try {
-      const chRes = await fetch('/api/auth/webauthn');
-      const ch = (await chRes.json()) as { challenge: string };
-      const challengeBytes = Uint8Array.from(
-        atob(ch.challenge.replace(/-/g, '+').replace(/_/g, '/')),
-        (c) => c.charCodeAt(0)
-      );
-
+      const challengeBytes = crypto.getRandomValues(new Uint8Array(32));
       const cred = (await navigator.credentials.create({
         publicKey: {
           challenge: challengeBytes,
@@ -121,58 +97,67 @@ export default function SettingsPage() {
       })) as PublicKeyCredential | null;
 
       if (!cred) return;
-      const regRes = await fetch('/api/auth/webauthn', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'register',
-          credentialId: cred.id,
-          deviceName: navigator.platform || 'Устройство',
-        }),
-      });
-      if (regRes.ok) {
-        setPinMessage('Биометрия (Passkey / Windows Hello / FaceID) подключена!');
-        loadSettings();
-      }
+      clientStore.registerWebAuthnCredential(cred.id, navigator.platform || 'Устройство');
+      setPinMessage('Биометрия (FaceID / отпечаток / Windows Hello) подключена!');
+      loadSettings();
     } catch (err) {
       setPinMessage(err instanceof Error ? err.message : 'Регистрация биометрии отменена');
     }
   };
 
-  const handleTestWebhook = async () => {
-    setWebhookResult(null);
-    const res = await fetch('/api/ingest', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-ui-test': '1',
-      },
-      body: JSON.stringify({
-        text: webhookSample,
-        source_channel: 'ui_tester',
-      }),
-    });
-    const data = await res.json();
-    setWebhookResult(JSON.stringify(data, null, 2));
+  const handleParseSms = () => {
+    const res = clientStore.ingestNotificationText(smsSample, 'manual_paste');
+    setSmsResult(
+      res.status === 'parsed'
+        ? `Операция распознана и добавлена на карту: ${res.account}`
+        : res.status === 'duplicate'
+          ? 'Такая операция уже есть в базе (дубликат отсечён).'
+          : res.message || 'Не удалось распознать сообщение.'
+    );
     loadSettings();
   };
 
-  const handleRestoreAccount = async (slug: string) => {
-    await fetch(`/api/accounts/${slug}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isArchived: false }),
-    });
+  const downloadFile = (content: string, filename: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleRestoreBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const res = clientStore.importJsonBackup(text);
+    setBackupMessage(
+      res.ok ? 'База данных успешно восстановлена из резервной копии!' : res.error || 'Ошибка'
+    );
     loadSettings();
   };
+
+  const handleResetClean = () => {
+    clientStore.resetToCleanStart();
+    setBackupMessage('Демо-операции очищены, балансы обнулены — можно начинать с чистого листа.');
+    loadSettings();
+  };
+
+  const handleRestoreAccount = (slug: string) => {
+    clientStore.updateAccount(slug, { isArchived: false });
+    loadSettings();
+  };
+
+  const dateStamp = new Date().toISOString().slice(0, 10);
 
   return (
     <AppShell accounts={accounts} categories={categories} onDataChanged={loadSettings}>
       <div className="space-y-6">
         <header>
-          <h1 className="text-2xl font-bold text-white">Настройки, безопасность и вебхук</h1>
+          <h1 className="text-2xl font-bold text-white">Настройки, безопасность и бэкап</h1>
           <p className="text-xs text-zinc-400">
-            Персонализация Neo-Bento, защита PIN/биометрией, авто-приём пушей и резервное копирование
+            Автономное хранилище в браузере (0 ₽, без VPN) · Темы, PIN/биометрия и перенос данных между устройствами
           </p>
         </header>
 
@@ -213,7 +198,7 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* Security: PIN & WebAuthn */}
+        {/* Security & Backup */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="bento-card p-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -262,7 +247,7 @@ export default function SettingsPage() {
 
             <div className="flex items-center justify-between pt-2 border-t border-white/10">
               <div className="text-xs text-zinc-400">
-                Биометрия WebAuthn (FaceID / Windows Hello):{' '}
+                Биометрия WebAuthn (FaceID / отпечаток):{' '}
                 <span className="text-white font-medium">{webauthnCount} устр.</span>
               </div>
               <button
@@ -278,38 +263,69 @@ export default function SettingsPage() {
             {pinMessage && <div className="text-xs text-emerald-300">{pinMessage}</div>}
           </div>
 
-          {/* Export / Backup */}
           <div className="bento-card p-5 space-y-4 flex flex-col justify-between">
             <div className="space-y-1.5">
               <h2 className="text-base font-semibold text-white flex items-center gap-2">
                 <Download className="w-4 h-4 text-sky-400" />
-                Резервное копирование базы
+                Резервное копирование и перенос
               </h2>
               <p className="text-xs text-zinc-400">
-                Полная выгрузка всех транзакций, балансов карт и графиков рассрочек в один клик.
+                Экспортируйте базу в JSON для переноса между iPhone и ПК, или в CSV для Excel.
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <a
-                href="/api/export?format=csv"
-                className="p-4 rounded-2xl bg-black/30 border border-white/10 hover:border-white/25 transition text-center space-y-1"
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadFile(
+                    clientStore.exportCsvContent(),
+                    `moiraskhody-${dateStamp}.csv`,
+                    'text/csv;charset=utf-8'
+                  )
+                }
+                className="p-3 rounded-2xl bg-black/30 border border-white/10 hover:border-white/25 transition text-center"
               >
-                <div className="text-sm font-semibold text-white">Экспорт в CSV</div>
-                <div className="text-[11px] text-zinc-400">Для Excel и Google Таблиц</div>
-              </a>
-              <a
-                href="/api/export?format=json"
-                className="p-4 rounded-2xl bg-black/30 border border-white/10 hover:border-white/25 transition text-center space-y-1"
+                <div className="text-xs font-semibold text-white">Скачать CSV</div>
+                <div className="text-[10px] text-zinc-400 mt-0.5">Для Excel</div>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadFile(
+                    clientStore.exportJsonContent(),
+                    `moiraskhody-backup-${dateStamp}.json`,
+                    'application/json'
+                  )
+                }
+                className="p-3 rounded-2xl bg-black/30 border border-white/10 hover:border-white/25 transition text-center"
               >
-                <div className="text-sm font-semibold text-white">Экспорт в JSON</div>
-                <div className="text-[11px] text-zinc-400">Полный бэкап всей БД</div>
-              </a>
+                <div className="text-xs font-semibold text-white">Скачать JSON</div>
+                <div className="text-[10px] text-zinc-400 mt-0.5">Полный бэкап</div>
+              </button>
             </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+              <label className="flex-1 px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:border-white/25 text-xs text-white cursor-pointer flex items-center justify-center gap-1.5">
+                <Upload className="w-3.5 h-3.5" />
+                Восстановить из JSON
+                <input type="file" accept=".json" className="hidden" onChange={handleRestoreBackup} />
+              </label>
+              <button
+                type="button"
+                onClick={handleResetClean}
+                className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:border-rose-500/40 text-xs text-zinc-300 hover:text-rose-300 flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Очистить демо
+              </button>
+            </div>
+
+            {backupMessage && <div className="text-xs text-emerald-300">{backupMessage}</div>}
           </div>
         </section>
 
-        {/* Archived Cards Restore Section */}
+        {/* Archived Cards Restore */}
         {archivedAccounts.length > 0 && (
           <section className="bento-card p-5 space-y-3">
             <h2 className="text-base font-semibold text-white flex items-center gap-2">
@@ -344,49 +360,40 @@ export default function SettingsPage() {
           </section>
         )}
 
-        {/* Webhook POST /api/ingest & Live Tester */}
+        {/* Quick SMS / Push Text Parser */}
         <section className="bento-card p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                <Webhook className="w-4 h-4 text-violet-400" />
-                Универсальный вебхук POST /api/ingest
-              </h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Для Android-перехватчиков пушей (MacroDroid/Tasker), Быстрых команд iOS и Telegram-бота
-              </p>
-            </div>
-            <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-black/40 border border-white/10 text-zinc-300">
-              Authorization: Bearer &lt;INGEST_API_TOKEN&gt;
-            </span>
+          <div>
+            <h2 className="text-base font-semibold text-white flex items-center gap-2">
+              <MessageSquareText className="w-4 h-4 text-violet-400" />
+              Быстрый парсер SMS / Push-уведомлений
+            </h2>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Вставьте скопированное уведомление от Сбера, Альфы, Халвы или Яндекс Пэй — операция и остаток обновятся автоматически
+            </p>
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
-              value={webhookSample}
-              onChange={(e) => setWebhookSample(e.target.value)}
+              value={smsSample}
+              onChange={(e) => setSmsSample(e.target.value)}
               className="flex-1 rounded-xl bg-[#0B0D13] border border-white/10 px-3.5 py-2.5 text-xs font-mono text-white outline-none"
             />
             <button
               type="button"
-              onClick={handleTestWebhook}
+              onClick={handleParseSms}
               className="px-4 py-2.5 rounded-xl accent-gradient-bg text-white text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0"
             >
               <Send className="w-3.5 h-3.5" />
-              Тестировать парсер
+              Распознать
             </button>
           </div>
 
-          {webhookResult && (
-            <pre className="p-3 rounded-xl bg-black/50 border border-white/10 text-[11px] text-emerald-300 overflow-x-auto">
-              {webhookResult}
-            </pre>
-          )}
+          {smsResult && <div className="text-xs text-emerald-300">{smsResult}</div>}
 
           {ingestLogs.length > 0 && (
             <div className="space-y-1.5 pt-2 border-t border-white/10">
-              <div className="text-[11px] font-medium text-zinc-400">Последние входящие пуши:</div>
+              <div className="text-[11px] font-medium text-zinc-400">История разбора:</div>
               {ingestLogs.slice(0, 5).map((log) => (
                 <div
                   key={log.id}

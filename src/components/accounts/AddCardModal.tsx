@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Check, X } from 'lucide-react';
 import type { BankCode } from '@/types/finance';
 import { useAppTheme } from '@/components/theme/ThemeProvider';
+import { clientStore } from '@/lib/client/store';
 import {
   BankBrandLogo,
   BankCardArtwork,
@@ -58,21 +59,14 @@ export function AddCardModal({ open, onClose, onCreated }: AddCardModalProps) {
 
     setSaving(true);
     try {
-      const res = await fetch('/api/accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bankCode,
-          name: name.trim(),
-          last4: last4.replace(/\D/g, '').slice(-4),
-          ownBalance: Number.parseFloat(ownBalance.replace(',', '.')) || 0,
-          creditLimitTotal:
-            bankCode === 'halva' ? Number.parseFloat(creditLimit.replace(',', '.')) || 0 : 0,
-        }),
+      clientStore.createAccount({
+        bankCode,
+        name: name.trim(),
+        last4: last4.replace(/\D/g, '').slice(-4),
+        ownBalance: Number.parseFloat(ownBalance.replace(',', '.')) || 0,
+        creditLimitTotal:
+          bankCode === 'halva' ? Number.parseFloat(creditLimit.replace(',', '.')) || 0 : 0,
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Не удалось добавить карту');
-
       onCreated();
       onClose();
     } catch (err) {

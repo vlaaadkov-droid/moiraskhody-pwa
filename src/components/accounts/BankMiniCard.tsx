@@ -39,7 +39,7 @@ export function BankMiniCard({ account, splitDebt = 0, nextPaymentLabel }: BankM
 
   return (
     <Link
-      href={`/accounts/${account.slug}`}
+      href={`/account?slug=${encodeURIComponent(account.slug)}`}
       className={`group relative overflow-hidden flex flex-col justify-between min-w-[238px] sm:min-w-0 min-h-[162px] rounded-[22px] border ${ringClass} p-3.5 shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:border-white/50`}
     >
       <BankCardArtwork bank={bankCode} accent={accent} />

@@ -11,12 +11,11 @@ import type {
 import { categorizeMerchant, detectIsInternalTransfer } from './categorizer';
 import { computeDedupHash } from './dedup';
 
-function decodeTextBuffer(buffer: Buffer): string {
-  const utf8 = buffer.toString('utf8');
-  // Heuristic: if UTF-8 produces replacement char U+FFFD or lacks Cyrillic while CP1251 has Cyrillic headers
+function decodeTextBytes(bytes: Uint8Array): string {
+  const utf8 = new TextDecoder('utf-8').decode(bytes);
   if (utf8.includes('\uFFFD')) {
     try {
-      return new TextDecoder('windows-1251').decode(buffer);
+      return new TextDecoder('windows-1251').decode(bytes);
     } catch {
       return utf8;
     }
@@ -135,38 +134,6 @@ function parseCsvToRecords(text: string): Record<string, string>[] {
   return records;
 }
 
-async function extractPdfText(buffer: Buffer): Promise<string> {
-  const { extractText } = await import('unpdf');
-  const { text } = await extractText(new Uint8Array(buffer), { mergePages: true });
-  return text ?? '';
-}
-
-function parsePdfTextToRecords(text: string): Record<string, string>[] {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  const records: Record<string, string>[] = [];
-  // Common Russian bank PDF line pattern:
-  // "14.11.2026 [15:20] ... Описание/Мерчант ... [+-]1 250,50 [45 200,00]"
-  const lineRe =
-    /^(\d{2}\.\d{2}\.\d{4})(?:\s+(\d{2}:\d{2}))?\s+(.+?)\s+([+-]?\d[\d\s\u00a0]*[.,]\d{2})(?:\s+(\d[\d\s\u00a0]*[.,]\d{2}))?(?:\s*(?:RUB|RUR|₽|р\.?))?$/i;
-
-  for (const line of lines) {
-    const m = line.match(lineRe);
-    if (m) {
-      records.push({
-        Дата: m[2] ? `${m[1]} ${m[2]}` : m[1],
-        Описание: m[3].trim(),
-        Сумма: m[4].trim(),
-        Остаток: m[5]?.trim() ?? '',
-      });
-    }
-  }
-  return records;
-}
-
 function pickField(row: Record<string, unknown>, candidates: RegExp): string {
   for (const [key, val] of Object.entries(row)) {
     if (candidates.test(key) && val !== undefined && val !== null && String(val).trim() !== '') {
@@ -178,7 +145,7 @@ function pickField(row: Record<string, unknown>, candidates: RegExp): string {
 
 export async function parseStatementFile(input: {
   fileName: string;
-  buffer: Buffer;
+  buffer: Uint8Array | ArrayBuffer;
   bankOverride?: BankCode;
   accounts: Account[];
   categories: Category[];
@@ -191,16 +158,17 @@ export async function parseStatementFile(input: {
   duplicateCount: number;
   transferCount: number;
 }> {
+  const bytes = input.buffer instanceof Uint8Array ? input.buffer : new Uint8Array(input.buffer);
   const ext = input.fileName.toLowerCase().split('.').pop() ?? '';
   let records: Record<string, unknown>[] = [];
   let headerSample = '';
 
   if (ext === 'csv' || ext === 'txt') {
-    const text = decodeTextBuffer(input.buffer);
+    const text = decodeTextBytes(bytes);
     headerSample = text.slice(0, 600);
     records = parseCsvToRecords(text);
   } else if (ext === 'xlsx' || ext === 'xls') {
-    const wb = XLSX.read(input.buffer, { type: 'buffer' });
+    const wb = XLSX.read(bytes, { type: 'array' });
     const firstSheetName = wb.SheetNames[0];
     if (firstSheetName) {
       const sheet = wb.Sheets[firstSheetName];
@@ -209,7 +177,6 @@ export async function parseStatementFile(input: {
         .slice(0, 8)
         .map((r) => (Array.isArray(r) ? r.join(' ') : ''))
         .join(' ');
-      // Find first header row that contains a date/amount column keyword
       let headerRowIdx = 0;
       for (let i = 0; i < Math.min(matrix.length, 20); i++) {
         const rowStr = Array.isArray(matrix[i]) ? matrix[i].join(' ') : '';
@@ -224,11 +191,11 @@ export async function parseStatementFile(input: {
       });
     }
   } else if (ext === 'pdf') {
-    const text = await extractPdfText(input.buffer);
-    headerSample = text.slice(0, 800);
-    records = parsePdfTextToRecords(text);
+    throw new Error(
+      'В автономном режиме без сервера выгрузите выписку из банка в формате CSV или XLSX (или вставьте текст SMS/пуша в Настройках).'
+    );
   } else {
-    throw new Error(`Неподдерживаемый формат файла: .${ext}. Используйте CSV, XLSX или PDF.`);
+    throw new Error(`Неподдерживаемый формат файла: .${ext}. Используйте CSV или XLSX.`);
   }
 
   const detectedBank = detectBankFromContent(input.fileName, headerSample, input.bankOverride);

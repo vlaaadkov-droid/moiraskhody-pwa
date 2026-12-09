@@ -2,7 +2,8 @@
   "name": "МоиРасходы — Персональный трекер финансов",
   "short_name": "МоиРасходы",
   "description": "Учёт Сбербанка, Альфа-Банка, Халвы, Яндекс Пэй и Яндекс Сплита с парсером выписок и пушей",
-  "start_url": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#07080D",
   "theme_color": "#07080D",
@@ -10,13 +11,13 @@
   "lang": "ru",
   "icons": [
     {
-      "src": "/icons/icon-192.svg",
+      "src": "./icons/icon-192.svg",
       "sizes": "192x192",
       "type": "image/svg+xml",
       "purpose": "any maskable"
     },
     {
-      "src": "/icons/icon-512.svg",
+      "src": "./icons/icon-512.svg",
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any maskable"

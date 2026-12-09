@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, CalendarCheck, CheckCircle2, Trash2 } from 'lucide-react';
 import type { Account, Category, InstallmentPayment, InstallmentPlan, Transaction } from '@/types/finance';
 import { AppShell } from '@/components/layout/AppShell';
@@ -18,6 +18,7 @@ import {
 import { useAppTheme } from '@/components/theme/ThemeProvider';
 import { TransactionRow } from '@/components/transactions/TransactionRow';
 import { BANK_VISUALS, formatRub, formatShortDate } from '@/lib/format';
+import { clientStore } from '@/lib/client/store';
 
 interface AccountDetailPayload {
   account: Account;
@@ -29,37 +30,24 @@ interface AccountDetailPayload {
   payments: InstallmentPayment[];
 }
 
-export default function AccountDetailPage() {
-  const params = useParams<{ slug: string }>();
+function AccountDetailInner() {
+  const searchParams = useSearchParams();
   const router = useRouter();
-  const slug = params.slug;
+  const slug = searchParams.get('slug') || 'sber';
   const [data, setData] = useState<AccountDetailPayload | null>(null);
-  const [payingId, setPayingId] = useState<string | null>(null);
   const [payFromId, setPayFromId] = useState<string>('');
   const [confirmArchive, setConfirmArchive] = useState(false);
-  const [archiving, setArchiving] = useState(false);
 
-  const loadAccount = useCallback(async () => {
-    const res = await fetch(`/api/accounts/${slug}`, { cache: 'no-store' });
-    if (res.ok) {
-      const json = (await res.json()) as AccountDetailPayload;
-      setData(json);
+  const loadAccount = useCallback(() => {
+    const res = clientStore.getAccountDetail(slug);
+    if (res) {
+      setData(res);
       if (!payFromId) {
-        const sber = json.allAccounts.find((a) => a.bank_code === 'sber');
+        const sber = res.allAccounts.find((a) => a.bank_code === 'sber');
         if (sber) setPayFromId(sber.id);
       }
     }
   }, [slug, payFromId]);
-
-  const handleArchiveCard = async () => {
-    setArchiving(true);
-    try {
-      const res = await fetch(`/api/accounts/${slug}`, { method: 'DELETE' });
-      if (res.ok) router.push('/');
-    } finally {
-      setArchiving(false);
-    }
-  };
 
   useEffect(() => {
     loadAccount();
@@ -74,21 +62,16 @@ export default function AccountDetailPage() {
     [data?.plans]
   );
 
-  const handleMarkPaid = async (paymentId: string) => {
-    setPayingId(paymentId);
-    try {
-      await fetch('/api/installments', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentId, paidFromAccountId: payFromId || undefined }),
-      });
-      await loadAccount();
-    } finally {
-      setPayingId(null);
-    }
+  const handleMarkPaid = (paymentId: string) => {
+    clientStore.markInstallmentPaymentPaid(paymentId, payFromId || undefined);
+    loadAccount();
   };
 
-  // Build SVG polyline points for balance history
+  const handleArchiveCard = () => {
+    clientStore.updateAccount(slug, { isArchived: true });
+    router.push('/');
+  };
+
   const svgPoints = useMemo(() => {
     const pts = data?.balanceHistory ?? [];
     if (pts.length === 0) return '';
@@ -131,7 +114,7 @@ export default function AccountDetailPage() {
               <ArrowLeft className="w-4 h-4" />
             </Link>
             <div>
-              <h1 className="text-2xl font-bold text-white">{account?.name ?? 'Загрузка...'}</h1>
+              <h1 className="text-2xl font-bold text-white">{account?.name ?? 'Карта не найдена'}</h1>
               <p className="text-xs text-zinc-400">
                 {vis?.subtitle} {account?.last4 ? `· Карта ••${account.last4}` : ''}
               </p>
@@ -144,11 +127,10 @@ export default function AccountDetailPage() {
                 <>
                   <button
                     type="button"
-                    disabled={archiving}
                     onClick={handleArchiveCard}
-                    className="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50"
+                    className="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500"
                   >
-                    {archiving ? 'Архивация...' : 'Подтвердить удаление'}
+                    Подтвердить удаление
                   </button>
                   <button
                     type="button"
@@ -174,7 +156,6 @@ export default function AccountDetailPage() {
 
         {account && vis && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Card Balance & Halva Dual-Pocket */}
             <div
               className={`relative overflow-hidden lg:col-span-5 rounded-[24px] border ${ringClass} p-6 space-y-5 shadow-xl`}
             >
@@ -291,7 +272,6 @@ export default function AccountDetailPage() {
               </div>
             </div>
 
-            {/* Balance History Chart */}
             <div className="lg:col-span-7 bento-card p-6 flex flex-col justify-between">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-semibold text-white">Изменение остатка</h2>
@@ -317,7 +297,6 @@ export default function AccountDetailPage() {
           </div>
         )}
 
-        {/* Installment Calendar for Yandex Split & Halva */}
         {(account?.bank_code === 'yandex_split' || account?.bank_code === 'halva') && (
           <section className="bento-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -383,11 +362,10 @@ export default function AccountDetailPage() {
                       ) : (
                         <button
                           type="button"
-                          disabled={payingId === p.id}
                           onClick={() => handleMarkPaid(p.id)}
-                          className="px-3 py-1.5 rounded-xl accent-gradient-bg text-white text-xs font-medium disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-xl accent-gradient-bg text-white text-xs font-medium"
                         >
-                          {payingId === p.id ? '...' : 'Оплатить'}
+                          Оплатить
                         </button>
                       )}
                     </div>
@@ -401,7 +379,6 @@ export default function AccountDetailPage() {
           </section>
         )}
 
-        {/* Card-only Transaction History */}
         <section className="bento-card p-5 space-y-3">
           <h2 className="text-base font-semibold text-white">История операций по карте</h2>
           <div className="space-y-2">
@@ -425,5 +402,13 @@ export default function AccountDetailPage() {
         </section>
       </div>
     </AppShell>
+  );
+}
+
+export default function AccountDetailPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#07080D]" />}>
+      <AccountDetailInner />
+    </Suspense>
   );
 }

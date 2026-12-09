@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Delete, Fingerprint, Lock } from 'lucide-react';
 import { useAppTheme } from '@/components/theme/ThemeProvider';
+import { clientStore } from '@/lib/client/store';
 
 export default function LockPage() {
   const router = useRouter();
@@ -14,27 +15,19 @@ export default function LockPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    fetch('/api/auth/status')
-      .then((r) => r.json())
-      .then((data: { hasPin: boolean; authenticated: boolean; hasWebAuthn: boolean }) => {
-        setHasWebAuthn(Boolean(data.hasWebAuthn));
-        if (!data.hasPin || data.authenticated) {
-          router.replace('/');
-        }
-      })
-      .catch(() => undefined);
+    const status = clientStore.getAuthStatus();
+    setHasWebAuthn(status.hasWebAuthn);
+    if (!status.hasPin || status.authenticated) {
+      router.replace('/');
+    }
   }, [router]);
 
   const submitPin = async (code: string) => {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch('/api/auth/verify-pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: code }),
-      });
-      if (!res.ok) {
+      const ok = clientStore.verifyPin(code);
+      if (!ok) {
         setError('Неверный PIN-код');
         setPin('');
         return;
@@ -52,7 +45,6 @@ export default function LockPage() {
     setPin(next);
     setError(null);
     if (next.length === 4) {
-      // Try 4-digit unlock automatically; user can also enter 5-6 via submit if needed
       submitPin(next);
     }
   };
@@ -65,20 +57,13 @@ export default function LockPage() {
     setBusy(true);
     setError(null);
     try {
-      const challengeRes = await fetch('/api/auth/webauthn');
-      const challengeData = (await challengeRes.json()) as {
-        challenge: string;
-        allowCredentials: { id: string; type: 'public-key' }[];
-      };
-
-      const challengeBytes = Uint8Array.from(atob(challengeData.challenge.replace(/-/g, '+').replace(/_/g, '/')), (c) =>
-        c.charCodeAt(0)
-      );
+      const snap = clientStore.getSnapshot();
+      const challengeBytes = crypto.getRandomValues(new Uint8Array(32));
 
       const assertion = (await navigator.credentials.get({
         publicKey: {
           challenge: challengeBytes,
-          allowCredentials: challengeData.allowCredentials.map((c) => ({
+          allowCredentials: snap.app_security.webauthn_credentials.map((c) => ({
             type: 'public-key',
             id: Uint8Array.from(atob(c.id.replace(/-/g, '+').replace(/_/g, '/')), (ch) =>
               ch.charCodeAt(0)
@@ -89,14 +74,9 @@ export default function LockPage() {
         },
       })) as PublicKeyCredential | null;
 
-      if (!assertion) throw new Error('Вход отменён');
-
-      const verifyRes = await fetch('/api/auth/webauthn', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'verify', credentialId: assertion.id }),
-      });
-      if (!verifyRes.ok) throw new Error('Ключ биометрии не подтверждён');
+      if (!assertion || !clientStore.verifyWebAuthnCredential(assertion.id)) {
+        throw new Error('Ключ биометрии не подтверждён');
+      }
 
       await refreshAuth();
       router.replace('/');
@@ -118,7 +98,6 @@ export default function LockPage() {
           <p className="text-xs text-zinc-400">Введите PIN-код для доступа к финансам</p>
         </div>
 
-        {/* PIN Dots */}
         <div className="flex items-center justify-center gap-3.5">
           {[0, 1, 2, 3].map((i) => (
             <span
@@ -132,7 +111,6 @@ export default function LockPage() {
 
         {error && <div className="text-xs text-rose-400">{error}</div>}
 
-        {/* Numeric Keypad */}
         <div className="grid grid-cols-3 gap-3">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
             <button

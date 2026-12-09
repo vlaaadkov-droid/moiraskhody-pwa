@@ -4,20 +4,21 @@ import './globals.css';
 import { ThemeProvider } from '@/components/theme/ThemeProvider';
 
 const inter = Inter({ subsets: ['latin', 'cyrillic'] });
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
 
 export const metadata: Metadata = {
   title: 'МоиРасходы — Персональный трекер финансов',
   description:
     'PWA-трекер личных финансов для Сбербанка, Альфа-Банка, Халвы, Яндекс Пэй и Яндекс Сплита',
-  manifest: '/manifest.json',
+  manifest: `${basePath}/manifest.json`,
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
     title: 'МоиРасходы',
   },
   icons: {
-    icon: '/icons/icon-192.svg',
-    apple: '/icons/icon-192.svg',
+    icon: `${basePath}/icons/icon-192.svg`,
+    apple: `${basePath}/icons/icon-192.svg`,
   },
 };
 

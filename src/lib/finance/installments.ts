@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { generateId } from '@/lib/id';
 import type {
   BankCode,
   InstallmentFrequency,
@@ -45,7 +45,7 @@ export function buildInstallmentSchedule(input: CreateInstallmentScheduleInput):
   plan: InstallmentPlan;
   payments: InstallmentPayment[];
 } {
-  const planId = randomUUID();
+  const planId = generateId();
   const isSplit2Months = input.bankCode === 'yandex_split' && input.monthsCount === 2;
   const frequency: InstallmentFrequency = isSplit2Months ? 'biweekly' : 'monthly';
   const totalTranches = isSplit2Months ? 4 : Math.max(1, input.monthsCount);
@@ -75,7 +75,7 @@ export function buildInstallmentSchedule(input: CreateInstallmentScheduleInput):
     const isPaidNow = Boolean(input.firstPaymentPaidNow && i === 0);
 
     payments.push({
-      id: randomUUID(),
+      id: generateId(),
       plan_id: planId,
       payment_number: paymentNumber,
       due_date: dueDate,

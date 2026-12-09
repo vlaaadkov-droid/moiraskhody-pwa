@@ -6,6 +6,7 @@ import type { Account, Category, Transaction } from '@/types/finance';
 import { AppShell } from '@/components/layout/AppShell';
 import { TransactionRow } from '@/components/transactions/TransactionRow';
 import { BANK_VISUALS, formatRub, formatShortDate, formatTime, getDayGroupLabel } from '@/lib/format';
+import { clientStore } from '@/lib/client/store';
 
 export default function TransactionsPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -18,25 +19,17 @@ export default function TransactionsPage() {
   const [period, setPeriod] = useState('all');
   const [search, setSearch] = useState('');
 
-  const loadTx = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (accountSlug !== 'all') params.set('account', accountSlug);
-    if (categoryId !== 'all') params.set('categoryId', categoryId);
-    if (fundsSource !== 'all') params.set('fundsSource', fundsSource);
-    if (period !== 'all') params.set('period', period);
-    if (search.trim()) params.set('search', search.trim());
-
-    const res = await fetch(`/api/transactions?${params.toString()}`, { cache: 'no-store' });
-    if (res.ok) {
-      const json = (await res.json()) as {
-        transactions: Transaction[];
-        accounts: Account[];
-        categories: Category[];
-      };
-      setTransactions(json.transactions);
-      setAccounts(json.accounts);
-      setCategories(json.categories);
-    }
+  const loadTx = useCallback(() => {
+    const res = clientStore.getTransactions({
+      account: accountSlug,
+      categoryId,
+      fundsSource,
+      period,
+      search,
+    });
+    setTransactions(res.transactions);
+    setAccounts(res.accounts);
+    setCategories(res.categories);
   }, [accountSlug, categoryId, fundsSource, period, search]);
 
   useEffect(() => {
@@ -57,8 +50,8 @@ export default function TransactionsPage() {
     return out;
   }, [transactions]);
 
-  const handleDelete = async (id: string) => {
-    await fetch(`/api/transactions?id=${id}`, { method: 'DELETE' });
+  const handleDelete = (id: string) => {
+    clientStore.deleteTransaction(id);
     loadTx();
   };
 

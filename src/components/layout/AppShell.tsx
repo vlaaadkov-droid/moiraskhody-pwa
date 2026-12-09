@@ -17,6 +17,7 @@ import type { Account, Category } from '@/types/finance';
 import { AddCardModal } from '@/components/accounts/AddCardModal';
 import { QuickEntryModal } from '@/components/transactions/QuickEntryModal';
 import { useAppTheme } from '@/components/theme/ThemeProvider';
+import { clientStore } from '@/lib/client/store';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -46,9 +47,9 @@ export function AppShell({
   const [addCardOpen, setAddCardOpen] = useState(false);
   const { hasPin } = useAppTheme();
 
-  const handleLock = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    window.location.href = '/lock';
+  const handleLock = () => {
+    clientStore.lockApp();
+    window.location.href = `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/lock/`;
   };
 
   return (
@@ -114,11 +115,11 @@ export function AppShell({
             </div>
             <div className="space-y-1 max-h-48 overflow-y-auto no-scrollbar">
               {accounts.map((acc) => {
-                const active = pathname === `/accounts/${acc.slug}`;
+                const active = pathname.startsWith('/account');
                 return (
                   <Link
                     key={acc.id}
-                    href={`/accounts/${acc.slug}`}
+                    href={`/account?slug=${encodeURIComponent(acc.slug)}`}
                     className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
                       active
                         ? 'bg-white/10 text-white font-medium'

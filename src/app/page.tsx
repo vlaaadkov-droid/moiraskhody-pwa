@@ -27,20 +27,9 @@ import { AddCardModal } from '@/components/accounts/AddCardModal';
 import { BankMiniCard } from '@/components/accounts/BankMiniCard';
 import { TransactionRow } from '@/components/transactions/TransactionRow';
 import { BANK_VISUALS, formatRub, formatShortDate, getDayGroupLabel } from '@/lib/format';
+import { clientStore } from '@/lib/client/store';
 
-interface DashboardResponse {
-  kpis: DashboardKPIs;
-  accounts: Account[];
-  allAccounts?: Account[];
-  categories: Category[];
-  categoryBreakdown: CategoryBreakdownItem[];
-  totalPeriodSpend: number;
-  monthlyTrend: MonthlyTrendPoint[];
-  upcomingPayments: UpcomingPaymentItem[];
-  reviewQueue: Transaction[];
-  recentTransactions: Transaction[];
-  storageMode: 'postgres' | 'netlify' | 'supabase' | 'local';
-}
+type DashboardResponse = ReturnType<typeof clientStore.getDashboardData>;
 
 export default function DashboardPage() {
   const [period, setPeriod] = useState<'week' | 'month' | 'year'>('month');
@@ -49,17 +38,9 @@ export default function DashboardPage() {
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [addCardOpen, setAddCardOpen] = useState(false);
 
-  const loadDashboard = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/dashboard?period=${period}`, { cache: 'no-store' });
-      if (res.status === 401) return;
-      if (res.ok) {
-        const json = (await res.json()) as DashboardResponse;
-        setData(json);
-      }
-    } finally {
-      setLoading(false);
-    }
+  const loadDashboard = useCallback(() => {
+    setData(clientStore.getDashboardData(period));
+    setLoading(false);
   }, [period]);
 
   useEffect(() => {
@@ -92,12 +73,8 @@ export default function DashboardPage() {
     return groups;
   }, [filteredRecent]);
 
-  const handleAssignCategory = async (txId: string, categoryId: string) => {
-    await fetch('/api/transactions', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: txId, categoryId }),
-    });
+  const handleAssignCategory = (txId: string, categoryId: string) => {
+    clientStore.updateTransactionCategory(txId, categoryId);
     loadDashboard();
   };
 
@@ -136,17 +113,9 @@ export default function DashboardPage() {
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 mt-0.5 flex items-center gap-2">
               <span>Свои деньги, лимит Халвы и рассрочки Сплита — раздельно</span>
-              {data && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/5 border border-white/10 text-zinc-400">
-                  {data.storageMode === 'postgres'
-                    ? 'PostgreSQL'
-                    : data.storageMode === 'netlify'
-                      ? 'Netlify Postgres'
-                      : data.storageMode === 'supabase'
-                        ? 'Supabase Cloud'
-                        : 'Локальная БД'}
-                </span>
-              )}
+              <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/5 border border-white/10 text-zinc-400">
+                Локально на устройстве
+              </span>
             </p>
           </div>
 
@@ -394,7 +363,7 @@ export default function DashboardPage() {
                   Календарь платежей
                 </h2>
                 <Link
-                  href="/accounts/yandex_split"
+                  href="/account?slug=yandex_split"
                   className="text-xs text-zinc-400 hover:text-white flex items-center gap-0.5"
                 >
                   Все <ChevronRight className="w-3.5 h-3.5" />
@@ -404,7 +373,7 @@ export default function DashboardPage() {
                 {(data?.upcomingPayments ?? []).slice(0, 4).map((p) => (
                   <Link
                     key={p.id}
-                    href={`/accounts/${p.account_slug}`}
+                    href={`/account?slug=${encodeURIComponent(p.account_slug)}`}
                     className="flex items-center justify-between p-3 rounded-2xl bg-black/30 border border-white/5 hover:border-white/15 transition"
                   >
                     <div className="min-w-0">

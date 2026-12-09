@@ -5,6 +5,7 @@ import { Check, X } from 'lucide-react';
 import type { Account, Category, FundsSource, TxType } from '@/types/finance';
 import { CategoryIcon } from '@/components/icons/CategoryIcon';
 import { formatRub } from '@/lib/format';
+import { clientStore } from '@/lib/client/store';
 
 interface QuickEntryModalProps {
   open: boolean;
@@ -118,33 +119,24 @@ export function QuickEntryModal({
         txType = 'expense';
       }
 
-      const res = await fetch('/api/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          accountId: targetAccountId,
-          transferToAccountId: mode === 'transfer' ? transferToId : null,
-          txType,
-          fundsSource: finalFunds,
-          amount,
-          merchant:
-            merchant.trim() ||
-            (mode === 'transfer'
-              ? 'Перевод между счетами'
-              : mode === 'split'
-                ? 'Покупка в рассрочку'
-                : 'Покупка'),
-          categoryId: mode === 'transfer' ? null : categoryId || null,
-          occurredAt: new Date(`${occurredDate}T12:00:00`).toISOString(),
-          installmentMonths,
-          firstPaymentPaidNow: mode === 'split' && splitProvider === 'yandex_split' ? firstPaidNow : false,
-        }),
+      clientStore.createTransaction({
+        accountId: targetAccountId,
+        transferToAccountId: mode === 'transfer' ? transferToId : null,
+        txType,
+        fundsSource: finalFunds,
+        amount,
+        merchant:
+          merchant.trim() ||
+          (mode === 'transfer'
+            ? 'Перевод между счетами'
+            : mode === 'split'
+              ? 'Покупка в рассрочку'
+              : 'Покупка'),
+        categoryId: mode === 'transfer' ? null : categoryId || null,
+        occurredAt: new Date(`${occurredDate}T12:00:00`).toISOString(),
+        installmentMonths,
+        firstPaymentPaidNow: mode === 'split' && splitProvider === 'yandex_split' ? firstPaidNow : false,
       });
-
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error || 'Не удалось сохранить операцию');
-      }
 
       setAmountStr('');
       setMerchant('');

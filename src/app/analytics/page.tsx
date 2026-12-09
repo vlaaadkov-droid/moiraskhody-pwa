@@ -12,23 +12,16 @@ import type {
 import { AppShell } from '@/components/layout/AppShell';
 import { CategoryIcon } from '@/components/icons/CategoryIcon';
 import { formatRub } from '@/lib/format';
+import { clientStore } from '@/lib/client/store';
 
-interface AnalyticsPayload {
-  kpis: DashboardKPIs;
-  accounts: Account[];
-  categories: Category[];
-  categoryBreakdown: CategoryBreakdownItem[];
-  totalPeriodSpend: number;
-  monthlyTrend: MonthlyTrendPoint[];
-}
+type AnalyticsPayload = ReturnType<typeof clientStore.getDashboardData>;
 
 export default function AnalyticsPage() {
   const [period, setPeriod] = useState<'week' | 'month' | 'year'>('month');
   const [data, setData] = useState<AnalyticsPayload | null>(null);
 
-  const load = useCallback(async () => {
-    const res = await fetch(`/api/dashboard?period=${period}`, { cache: 'no-store' });
-    if (res.ok) setData((await res.json()) as AnalyticsPayload);
+  const load = useCallback(() => {
+    setData(clientStore.getDashboardData(period));
   }, [period]);
 
   useEffect(() => {

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ThemeAccent } from '@/types/finance';
+import { clientStore } from '@/lib/client/store';
 
 interface ThemeContextValue {
   accent: ThemeAccent;
@@ -41,34 +42,24 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const refreshAuth = async () => {
-    try {
-      const res = await fetch('/api/auth/status', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        hasPin: boolean;
-        authenticated: boolean;
-        themeAccent?: ThemeAccent;
-      };
-      setHasPin(data.hasPin);
-      if (data.themeAccent) {
-        const normalized = (data.themeAccent as string) === 'amber' ? 'crimson' : data.themeAccent;
-        applyAccent(normalized);
-      }
-      if (data.hasPin && !data.authenticated && pathname !== '/lock') {
-        router.replace('/lock');
-      }
-    } finally {
-      setAuthReady(true);
+  const refreshAuth = useCallback(async () => {
+    const status = clientStore.getAuthStatus();
+    setHasPin(status.hasPin);
+    const normalized =
+      (status.themeAccent as string) === 'amber' ? 'crimson' : status.themeAccent;
+    applyAccent(normalized);
+
+    if (status.hasPin && !status.authenticated && !pathname.startsWith('/lock')) {
+      router.replace('/lock');
     }
-  };
+    setAuthReady(true);
+  }, [pathname, router]);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem('moiraskhody_accent');
-      if (saved === 'amber') {
-        applyAccent('crimson');
-      } else if (saved && ['emerald', 'violet', 'crimson', 'teal'].includes(saved)) {
+      if (saved === 'amber') applyAccent('crimson');
+      else if (saved && ['emerald', 'violet', 'crimson', 'teal'].includes(saved)) {
         applyAccent(saved as ThemeAccent);
       }
     } catch {
@@ -76,20 +67,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+      const base = process.env.NEXT_PUBLIC_BASE_PATH || '';
+      navigator.serviceWorker.register(`${base}/sw.js`).catch(() => undefined);
     }
 
     refreshAuth();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
+  }, [refreshAuth]);
 
   const setAccent = async (next: ThemeAccent) => {
     applyAccent(next);
-    await fetch('/api/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ themeAccent: next }),
-    }).catch(() => undefined);
+    clientStore.setThemeAccent(next);
   };
 
   return (
